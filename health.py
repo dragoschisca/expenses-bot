@@ -6,8 +6,12 @@ Rulează în același event loop cu botul, deci nu răspunde dacă acesta s-a bl
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 from collections.abc import Callable
 from contextlib import suppress
+
+logger = logging.getLogger(__name__)
 
 READ_TIMEOUT = 5
 
@@ -19,6 +23,13 @@ async def start_health_server(port: int, is_healthy: Callable[[], bool]) -> asyn
                 request = await reader.readuntil(b"\r\n\r\n")
                 status, body = (
                     ("200 OK", b"ok") if is_healthy() else ("503 Service Unavailable", b"down")
+                )
+                agent = re.search(rb"(?im)^user-agent:[ \t]*([^\r\n]*)", request)
+                logger.info(
+                    "Ping %r de la %r: %s",
+                    request.split(b" ", 1)[0][:10].decode("latin-1"),
+                    agent[1][:100].decode("latin-1") if agent else "necunoscut",
+                    status,
                 )
                 head = (
                     f"HTTP/1.1 {status}\r\nContent-Type: text/plain\r\n"
