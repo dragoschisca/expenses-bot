@@ -1,78 +1,79 @@
-# Bot Telegram pentru cheltuieli
+# Telegram expense bot
 
-Bot personal care înregistrează cheltuielile din poze cu bonuri sau din mesaje scurte și trimite rapoarte cu grafice PNG la final de zi, săptămână și lună.
+A personal bot that logs expenses from receipt photos or short messages and sends reports with PNG charts at the end of each day, week and month. The bot's interface is in Romanian.
 
-- **Text sau poză:** „cafea 45 lei”, „glovo sushi 320 mdl” sau fotografia unui bon. Gemini extrage suma, moneda, magazinul, categoria, data și produsele.
-- **Corectare rapidă:** fiecare confirmare are butoanele „Șterge” și „Schimbă categoria”.
-- **Privat:** răspunde doar utilizatorului din `TELEGRAM_ALLOWED_USER_ID`.
-- **Stocare:** SQLite local, implicit, sau PostgreSQL / Supabase.
+- **Text or photo:** "cafea 45 lei", "glovo sushi 320 mdl" or a photo of a receipt. Gemini extracts the amount, currency, merchant, category, date and items.
+- **Quick fixes:** every confirmation has two buttons, "Șterge" (delete) and "Schimbă categoria" (change category).
+- **Private:** it only responds to the user set in `TELEGRAM_ALLOWED_USER_ID`.
+- **Storage:** local SQLite by default, or PostgreSQL / Supabase.
 
-**Monede.** Botul acceptă MDL, EUR, RON și USD. Sumele în monede diferite nu se adună și nu se convertesc: fiecare monedă are totalul și graficul ei. „Lei” înseamnă moneda din `DEFAULT_CURRENCY` (implicit MDL); pentru lei românești scrie „ron”.
+**Currencies.** The bot supports MDL, EUR, RON and USD. Amounts in different currencies are never added together or converted: each currency gets its own total and chart. "Lei" means the currency in `DEFAULT_CURRENCY` (MDL by default); for Romanian lei, write "ron".
 
-## 1. Obține datele de acces
+## 1. Get your credentials
 
-### Token-ul Telegram
+### Telegram token
 
-1. Deschide [@BotFather](https://t.me/BotFather) în Telegram și trimite `/newbot`.
-2. Alege un nume, apoi un username care se termină în `bot`.
-3. Copiază token-ul primit. Oricine îl are poate controla botul; dacă ajunge public, revocă-l cu `/revoke`.
+1. Open [@BotFather](https://t.me/BotFather) in Telegram and send `/newbot`.
+2. Choose a name, then a username ending in `bot`.
+3. Copy the token. Anyone who has it can control the bot; if it leaks, revoke it with `/revoke`.
 
-### ID-ul tău de Telegram
+### Your Telegram ID
 
-Trimite un mesaj lui [@userinfobot](https://t.me/userinfobot) și copiază numărul de la `Id`. Este un număr, nu numele tău de utilizator.
+Send a message to [@userinfobot](https://t.me/userinfobot) and copy the number next to `Id`. It is a number, not your username.
 
-### Cheia Gemini
+### Gemini key
 
-Intră pe [Google AI Studio](https://aistudio.google.com/apikey), autentifică-te și creează o cheie API.
+Sign in to [Google AI Studio](https://aistudio.google.com/apikey) and create an API key.
 
-## 2. Configurează `.env`
+## 2. Configure `.env`
 
-În folderul proiectului:
+In the project folder:
 
 ```bash
 cp .env.example .env
 ```
 
-În Windows PowerShell: `Copy-Item .env.example .env`.
+In Windows PowerShell: `Copy-Item .env.example .env`.
 
-Completează cele trei variabile obligatorii. Pune comentariile pe rânduri separate, nu după valori.
+Fill in the three required variables. Put comments on their own lines, not after values.
 
-| Variabilă | Obligatorie | Implicit | Rol |
+| Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `TELEGRAM_BOT_TOKEN` | da | – | Token-ul de la BotFather |
-| `TELEGRAM_ALLOWED_USER_ID` | da | – | Singurul utilizator acceptat |
-| `GEMINI_API_KEY` | da | – | Cheia Gemini API |
-| `GEMINI_MODEL` | nu | `gemini-3.5-flash-lite` | Modelul Gemini |
-| `DATABASE_URL` | nu | `sqlite:///data/expenses.db` | Baza de date |
-| `TIMEZONE` | nu | `Europe/Chisinau` | Fusul orar al rapoartelor |
-| `DEFAULT_CURRENCY` | nu | `MDL` | Moneda pentru „lei” sau când nu e precizată |
+| `TELEGRAM_BOT_TOKEN` | yes | – | Token from BotFather |
+| `TELEGRAM_ALLOWED_USER_ID` | yes | – | The only user the bot accepts |
+| `GEMINI_API_KEY` | yes | – | Gemini API key |
+| `GEMINI_MODEL` | no | `gemini-3.5-flash-lite` | Gemini model |
+| `DATABASE_URL` | no | `sqlite:///data/expenses.db` | Database |
+| `TIMEZONE` | no | `Europe/Chisinau` | Time zone for reports |
+| `DEFAULT_CURRENCY` | no | `MDL` | Currency for "lei" or when none is given |
+| `PORT` | no | – | Starts the HTTP health endpoint; Render sets it automatically |
 
-**De ce nu `gemini-2.5-flash`?** Modelul a fost închis la 1 decembrie 2026, iar cererile către el sunt redirecționate către `gemini-3.5-flash-lite`. De aceea, acesta este modelul implicit. Îl poți schimba din `GEMINI_MODEL`.
+**Why not `gemini-2.5-flash`?** It was shut down on 1 December 2026, and requests to it are redirected to `gemini-3.5-flash-lite`, so that is the default here. You can change it with `GEMINI_MODEL`.
 
-## 3. Pornește botul
+## 3. Start the bot
 
-Alege **una** dintre variante, apoi deschide conversația cu botul și apasă **Start** (`/start`). Până atunci, Telegram nu îi permite să îți scrie.
+Pick **one** of the options below, then open the chat with your bot and press **Start** (`/start`). Until you do, Telegram does not let it message you.
 
-### Cu Docker
+### With Docker
 
-Ai nevoie de Docker cu Compose.
+You need Docker with Compose.
 
 ```bash
 docker compose up -d --build
 docker compose logs -f
 ```
 
-| Acțiune | Comandă |
+| Action | Command |
 |---|---|
-| Oprire | `docker compose down` |
-| Aplicarea modificărilor din `.env` | `docker compose up -d` |
-| Copie a bazei SQLite în `./backup` | `docker compose stop`, apoi `docker compose cp bot:/app/data ./backup`, apoi `docker compose start` |
+| Stop | `docker compose down` |
+| Apply changes to `.env` | `docker compose up -d` |
+| Copy the SQLite database to `./backup` | `docker compose stop`, then `docker compose cp bot:/app/data ./backup`, then `docker compose start` |
 
-Baza SQLite stă în volumul `bot-data` și se păstrează la oprire și la reconstruirea imaginii. **`docker compose down -v` șterge volumul, deci și toate cheltuielile.**
+The SQLite database lives in the `bot-data` volume and survives stops and image rebuilds. **`docker compose down -v` deletes the volume and all your expenses with it.**
 
-### Direct în `venv`
+### Directly in a `venv`
 
-Ai nevoie de Python 3.12 sau mai nou.
+You need Python 3.12 or newer.
 
 macOS / Linux:
 
@@ -92,101 +93,103 @@ pip install -r requirements.txt
 python bot.py
 ```
 
-Dacă PowerShell blochează activarea, sari peste ea și folosește direct `.\.venv\Scripts\python.exe` în loc de `python` (de exemplu, `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`).
+If PowerShell blocks activation, skip it and use `.\.venv\Scripts\python.exe` instead of `python` (for example, `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`).
 
-Botul rulează cât timp terminalul e deschis; îl oprești cu `Ctrl+C`. Baza de date se creează în `data/expenses.db`.
+The bot runs while the terminal is open; stop it with `Ctrl+C`. The database is created in `data/expenses.db`.
 
-## Comenzi
+## Commands
 
-| Comandă | Rezultat |
+| Command | Result |
 |---|---|
-| `/start`, `/help` | Instrucțiuni și lista comenzilor |
-| `/azi` | Totalul și graficul zilei |
-| `/saptamana` | Totalul săptămânii, comparația cu săptămâna trecută și graficul |
-| `/luna` | Totalul lunii, graficul pe categorii și top 3 magazine |
-| `/istoric` | Ultimele 10 cheltuieli |
-| `/categorii` | Rezumatul pe categorii din luna curentă |
+| `/start`, `/help` | Instructions and the list of commands |
+| `/azi` | Today's total and chart |
+| `/saptamana` | This week's total, comparison with last week, and chart |
+| `/luna` | This month's total, category chart and top 3 merchants |
+| `/istoric` | Last 10 expenses |
+| `/categorii` | This month's summary by category |
 
-## Rapoarte automate
+## Automatic reports
 
-Orele sunt în fusul orar din `TIMEZONE`.
+Times are in the `TIMEZONE` time zone.
 
-| Raport | Când | Conținut |
+| Report | When | Contents |
 |---|---|---|
-| Zilnic | în fiecare zi, 22:00 | Sumar și grafic donut pe categorii, doar dacă ai cheltuieli în ziua respectivă |
-| Săptămânal | duminică, 21:00 | Total față de săptămâna trecută, bare pentru luni–duminică și distribuția pe categorii |
-| Lunar | ultima zi a lunii, 21:00 | Total, grafic donut pe categorii și top 3 magazine/servicii |
+| Daily | every day, 22:00 | Summary and donut chart by category, only if there were expenses that day |
+| Weekly | Sunday, 21:00 | Total compared with last week, bars for Monday–Sunday, and category breakdown |
+| Monthly | last day of the month, 21:00 | Total, donut chart by category and top 3 merchants/services |
 
-Primești câte un raport pentru fiecare monedă folosită.
+You get one report for each currency you used.
 
-## PostgreSQL / Supabase (opțional)
+## PostgreSQL / Supabase (optional)
 
-Setează `DATABASE_URL` în `.env`:
+Set `DATABASE_URL` in `.env`:
 
 ```dotenv
-DATABASE_URL=postgresql://UTILIZATOR:PAROLA@HOST:5432/postgres?sslmode=require
+DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/postgres?sslmode=require
 ```
 
-Tabelele se creează la prima pornire, cu Row Level Security activat, ca să nu poată fi citite cu cheia publică Supabase. Cheltuielile existente în SQLite nu se mută automat.
+Tables are created on first start with Row Level Security enabled, so they cannot be read with the public Supabase key. Expenses already in SQLite are not moved automatically.
 
-- În Supabase, copiază URL-ul din **Connect**. Alege **Session pooler** (portul 5432) dacă rețeaua ta nu are IPv6; conexiunea directă folosește implicit IPv6. Botul nu folosește prepared statements, deci ar trebui să meargă și **Transaction pooler** (portul 6543).
-- **Codifică URL caracterele speciale din parolă:** `@` devine `%40`, `#` devine `%23`, `/` devine `%2F`, `$` devine `%24`. Poți codifica parola fără să rămână în istoricul terminalului:
+- In Supabase, copy the URL from **Connect**. Choose **Session pooler** (port 5432) if your network has no IPv6; the direct connection uses IPv6 by default. The bot does not use prepared statements, so **Transaction pooler** (port 6543) should work too.
+- **URL-encode special characters in the password:** `@` becomes `%40`, `#` becomes `%23`, `/` becomes `%2F`, `$` becomes `%24`. To encode the password without leaving it in your shell history:
 
 ```bash
-python3 -c "from getpass import getpass; from urllib.parse import quote; print(quote(getpass('Parola: '), safe=''))"
+python3 -c "from getpass import getpass; from urllib.parse import quote; print(quote(getpass('Password: '), safe=''))"
 ```
 
-## Găzduire gratuită: Render + UptimeRobot
+`setup_supabase.py` does this for you: it asks for the password, tests the connection and writes `DATABASE_URL` to `.env`. It is tied to one Supabase project, so change `USER` and `HOST` in the file to use another.
 
-Necesită Supabase: discul Render se golește la fiecare repornire, deci SQLite ar pierde datele.
+## Free hosting: Render + UptimeRobot
 
-1. Urcă proiectul într-un repository GitHub **privat**. `.env` este exclus din Git.
-2. În Render: **New → Blueprint**, alege repository-ul și completează cele patru secrete cerute, cu valorile din `.env`.
-3. **Oprește botul local** înainte de pornirea celui din Render: un token poate fi folosit de o singură instanță.
-4. În UptimeRobot, adaugă un monitor **HTTP(s)** către adresa `https://….onrender.com/`, la 5 sau 10 minute. Render adoarme serviciul gratuit după 15 minute fără trafic.
+This requires Supabase: Render's disk is wiped on every restart, so SQLite would lose your data.
 
-Planul gratuit are 750 de ore pe lună per workspace, cât pentru un singur serviciu pornit permanent. Render poate reporni oricând un serviciu gratuit; dacă se întâmplă chiar la ora unui raport, acela poate lipsi.
+1. Push the project to a **private** GitHub repository. `.env` is excluded from Git.
+2. In Render, go to **New → Blueprint**, choose the repository and fill in the four secrets it asks for with the values from `.env`.
+3. **Stop the local bot** before the one on Render starts: a token can only be used by one instance at a time.
+4. In UptimeRobot, add an **HTTP(s)** monitor for `https://….onrender.com/`, every 5 or 10 minutes. Render puts a free service to sleep after 15 minutes without traffic.
 
-## Teste
+The free plan includes 750 hours per month per workspace, enough for one service running all the time. Render can restart a free service at any moment; if that happens right when a report is due, that report may be missed.
 
-În mediul `venv` activat:
+## Tests
+
+With the `venv` activated:
 
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-## Structura proiectului
+## Project structure
 
 ```text
-bot.py               punctul de intrare, comenzile și butoanele
-config.py            citirea și validarea variabilelor din .env
-models.py            schema Pydantic și tabelele SQLAlchemy
-db.py                salvarea și agregarea cheltuielilor
-gemini_service.py    extragerea datelor din texte și poze
-charts.py            graficele PNG
-reports.py           textul și graficele rapoartelor
-scheduler.py         programarea rapoartelor automate
-health.py            endpoint HTTP pentru Render / UptimeRobot
-setup_supabase.py    leagă .env de proiectul Supabase
-render.yaml          configurarea pentru Render
-tests/               testele unitare
+bot.py               entry point, commands and buttons
+config.py            reads and validates the .env variables
+models.py            Pydantic schema and SQLAlchemy tables
+db.py                saves and aggregates expenses
+gemini_service.py    extracts data from text and photos
+charts.py            PNG charts
+reports.py           report text and charts
+scheduler.py         schedules the automatic reports
+health.py            HTTP endpoint for Render / UptimeRobot
+setup_supabase.py    connects .env to the Supabase project
+render.yaml          Render configuration
+tests/               unit tests
 ```
 
-## Confidențialitate
+## Privacy
 
-- Mesajele și pozele cu bonuri trec prin Telegram și sunt trimise la **Gemini API (Google)** pentru analiză. În planul gratuit, Google poate folosi conținutul pentru a-și îmbunătăți produsele; vezi [termenii Gemini API](https://ai.google.dev/gemini-api/terms). Nu trimite poze cu date sensibile.
-- Cheltuielile extrase se salvează în baza ta de date: local cu SQLite sau la furnizorul ales prin `DATABASE_URL`.
-- Fișierul `.env` conține secrete. Este exclus din Git și din imaginea Docker; nu îl distribui.
+- Messages and receipt photos pass through Telegram and are sent to the **Gemini API (Google)** for analysis. On the free tier, Google may use the content to improve its products; see the [Gemini API terms](https://ai.google.dev/gemini-api/terms). Do not send photos containing sensitive data.
+- Extracted expenses are stored in your database: locally with SQLite, or with the provider set in `DATABASE_URL`.
+- The `.env` file contains secrets. It is excluded from Git and from the Docker image; do not share it.
 
-## Probleme frecvente
+## Troubleshooting
 
-| Problemă | Soluție |
+| Problem | Solution |
 |---|---|
-| `Conflict: terminated by other getUpdates request` | Același token e folosit de două instanțe. Oprește una (de exemplu, Docker sau `venv`). |
-| Botul nu răspunde | Verifică `TELEGRAM_ALLOWED_USER_ID`: mesajele altor utilizatori sunt ignorate fără răspuns. Apoi verifică logurile. |
-| Nu vin rapoartele automate | Botul trebuie să ruleze la ora raportului, iar calculatorul să nu fie în sleep. Verifică `TIMEZONE` și că ai apăsat `/start`. Pentru un raport ratat, folosește `/azi`, `/saptamana` sau `/luna`. |
-| `Lipsește variabila …` | Completează variabila în `.env`, apoi repornește botul. |
-| Eroare de la Gemini | Verifică `GEMINI_API_KEY`, limitele contului în AI Studio și numele din `GEMINI_MODEL`. |
-| Bon citit greșit | Șterge înregistrarea și trimite o poză mai clară, cu totalul vizibil, sau scrie suma ca text. |
-| Nu se conectează la PostgreSQL | Verifică parola codificată URL, hostul și, la Supabase, varianta Session pooler. |
+| `Conflict: terminated by other getUpdates request` | Two instances are using the same token. Stop one of them (for example, the local one or the one on Render). |
+| The bot does not respond | Check `TELEGRAM_ALLOWED_USER_ID`: messages from other users are ignored silently. Then check the logs. |
+| Automatic reports do not arrive | The bot must be running when the report is due, and the computer must not be asleep. Check `TIMEZONE` and that you pressed `/start`. For a missed report, use `/azi`, `/saptamana` or `/luna`. |
+| `Lipsește variabila …` (missing variable) | Fill in the variable in `.env`, then restart the bot. |
+| Gemini error | Check `GEMINI_API_KEY`, your account limits in AI Studio and the name in `GEMINI_MODEL`. |
+| Receipt read incorrectly | Delete the entry and send a clearer photo with the total visible, or type the amount as text. |
+| Cannot connect to PostgreSQL | Check the URL-encoded password, the host and, on Supabase, that you are using Session pooler. |
