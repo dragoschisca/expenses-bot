@@ -13,7 +13,7 @@ import bot
 import reports
 from config import ConfigError, Settings
 from db import Database
-from gemini_service import GeminiError, NotAnExpenseError
+from gemini_service import GeminiError, NotAnExpenseError, VoiceExpense
 from models import Category, Currency, ExpenseData
 
 OWNER = 42
@@ -69,6 +69,7 @@ class FakeGemini:
     def __init__(self):
         self.calls = []
         self.closed = False
+        self.transcript = "cafea <b> 45 & lei"
         self.result = ExpenseData(
             total_amount=45, currency=Currency.MDL, merchant="Tucano <&>",
             category=Category.DINING_DELIVERY, description="cafea <b>", date=TODAY,
@@ -86,12 +87,22 @@ class FakeGemini:
     async def parse_image(self, image, mime_type, today, caption=None):
         return await self._answer(image, mime_type, today, caption)
 
+    async def parse_voice(self, audio, mime_type, today):
+        return VoiceExpense(await self._answer(audio, mime_type, today), self.transcript)
+
     async def close(self):
         self.closed = True
 
 
 def chat(user_id, kind="private"):
     return {"id": user_id if kind == "private" else -100, "type": kind, "title": "t"}
+
+
+def voice(duration=5, **extra):
+    return {
+        "file_id": "v", "file_unique_id": "v", "duration": duration,
+        "mime_type": "audio/ogg", "file_size": 1000, **extra,
+    }  # fmt: skip
 
 
 def user(user_id):
@@ -153,7 +164,10 @@ async def h(tmp_path, monkeypatch):
 async def test_others_and_groups_are_silently_ignored(h, sender):
     expense = h.db.add_expense(OWNER, h.gemini.result)
     photo = [{"file_id": "f", "file_unique_id": "u", "width": 1, "height": 1}]
-    for content in ({"text": "cafea 45"}, {"text": "/azi"}, {"text": "/start"}, {"photo": photo}):
+    for content in (
+        {"text": "cafea 45"}, {"text": "/azi"}, {"text": "/start"}, {"photo": photo},
+        {"voice": voice()},
+    ):  # fmt: skip
         await h.send(**sender, **content)
     await h.click(f"del:{expense.id}", **sender)
     await h.click("junk", **sender)
@@ -183,6 +197,7 @@ async def test_text_is_saved_and_confirmed(h):
     [[delete, change]] = reply["reply_markup"]["inline_keyboard"]
     assert (delete["text"], delete["callback_data"]) == ("🗑️ Șterge", f"del:{expense.id}")
     assert change["text"] == "✏️ Schimbă categoria"
+    assert "Am auzit" not in reply["text"]
 
 
 async def test_photo_uses_highest_resolution(h):
@@ -234,6 +249,80 @@ async def test_errors_are_reported(h, error, answer):
     assert h.telegram.last_text == answer
     assert h.telegram.calls[-1][1]["chat_id"] == OWNER
     assert h.saved() == []
+
+
+async def test_voice_is_saved_and_confirmed(h):
+    await h.send(voice=voice(mime_type="audio/mpeg"))
+    assert h.telegram.named("getFile") == [{"file_id": "v"}]
+    assert h.gemini.calls == [(b"image-bytes", "audio/mpeg", TODAY)]
+    [expense] = h.saved()
+    [reply] = h.telegram.named("sendMessage")
+    assert reply["text"].splitlines()[-1] == "Am auzit: „cafea &lt;b&gt; 45 &amp; lei”"
+    assert "45,00 MDL" in h.telegram.last_text
+    [[delete, change]] = reply["reply_markup"]["inline_keyboard"]
+    assert delete["callback_data"] == f"del:{expense.id}"
+    assert change["callback_data"] == f"menu:{expense.id}"
+
+
+async def test_long_transcript_is_shortened(h):
+    h.gemini.transcript = "a" * 1000
+    await h.send(voice=voice())
+    assert h.telegram.last_text.splitlines()[-1] == f"Am auzit: „{'a' * 299}…”"
+
+
+async def test_blank_transcript_is_omitted(h):
+    h.gemini.transcript = " \n"
+    await h.send(voice=voice())
+    assert len(h.saved()) == 1
+    assert "Am auzit" not in h.telegram.last_text
+
+
+async def test_voice_of_exactly_the_limit_without_mime_type(h):
+    content = voice(duration=60)
+    del content["mime_type"]
+    await h.send(voice=content)
+    assert h.gemini.calls == [(b"image-bytes", "audio/ogg", TODAY)]
+    assert len(h.saved()) == 1
+
+
+@pytest.mark.parametrize(
+    ("content", "answer"),
+    [
+        (voice(duration=61), bot.VOICE_TOO_LONG),
+        (voice(file_size=bot.MAX_FILE_SIZE + 1), bot.VOICE_TOO_LARGE),
+    ],
+)
+async def test_voice_over_the_limits_is_not_downloaded(h, content, answer):
+    await h.send(voice=content)
+    assert [name for name, _ in h.telegram.calls] == ["sendMessage"]
+    assert h.telegram.last_text == answer
+    assert h.gemini.calls == [] and h.saved() == []
+
+
+@pytest.mark.parametrize(
+    ("error", "answer"),
+    [
+        (
+            NotAnExpenseError("x", transcript="salut <b> {0}"),
+            bot.NOT_AN_EXPENSE_HEARD.format("salut &lt;b&gt; {0}"),
+        ),
+        (NotAnExpenseError("x", transcript=" "), bot.NOT_AN_EXPENSE),
+        (NotAnExpenseError("x"), bot.NOT_AN_EXPENSE),
+        (GeminiError("x"), bot.GEMINI_FAILED),
+    ],
+)
+async def test_voice_errors_save_nothing(h, error, answer):
+    h.gemini.result = error
+    await h.send(voice=voice())
+    assert h.telegram.calls[-1][1]["text"] == answer
+    assert h.saved() == []
+
+
+@pytest.mark.parametrize("kind", ["audio", "video_note"])
+async def test_only_voice_notes_are_accepted(h, kind):
+    await h.send(**{kind: voice(length=240)})
+    assert h.telegram.last_text == bot.UNSUPPORTED
+    assert h.gemini.calls == [] and h.saved() == []
 
 
 async def test_polling_network_error_is_only_logged(h):
@@ -337,6 +426,7 @@ async def test_categories_and_help(h, expense):
     assert "Restaurante & livrări: 45,00 (100%)" in h.telegram.last_text
     await h.send(text="/start")
     assert "/saptamana" in h.telegram.last_text
+    assert "mesaj vocal" in h.telegram.last_text
 
 
 # --- Pornire și oprire -----------------------------------------------------

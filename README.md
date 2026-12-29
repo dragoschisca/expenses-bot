@@ -1,8 +1,9 @@
 # Telegram expense bot
 
-A personal bot that logs expenses from receipt photos or short messages and sends reports with PNG charts at the end of each day, week and month. The bot's interface is in Romanian.
+A personal bot that logs expenses from receipt photos, voice messages or short texts and sends reports with PNG charts at the end of each day, week and month. The bot's interface is in Romanian.
 
-- **Text or photo:** "cafea 45 lei", "glovo sushi 320 mdl" or a photo of a receipt. Gemini extracts the amount, currency, merchant, category, date and items.
+- **Text, voice or photo:** "cafea 45 lei", "glovo sushi 320 mdl", a voice message or a photo of a receipt. Gemini extracts the amount, currency, merchant, category, date and items.
+- **Voice messages:** say, for example, "am dat 45 de lei pe o cafea la Tucano". The limit is 60 seconds and one expense per message. The confirmation shows what the bot heard ("Am auzit: …"), so you can check the amount. If the amount is not clear, nothing is saved.
 - **Quick fixes:** every confirmation has two buttons, "Șterge" (delete) and "Schimbă categoria" (change category).
 - **Private:** it only responds to the user set in `TELEGRAM_ALLOWED_USER_ID`.
 - **Storage:** local SQLite by default, or PostgreSQL / Supabase.
@@ -166,7 +167,7 @@ bot.py               entry point, commands and buttons
 config.py            reads and validates the .env variables
 models.py            Pydantic schema and SQLAlchemy tables
 db.py                saves and aggregates expenses
-gemini_service.py    extracts data from text and photos
+gemini_service.py    extracts data from text, voice and photos
 charts.py            PNG charts
 reports.py           report text and charts
 scheduler.py         schedules the automatic reports
@@ -178,7 +179,8 @@ tests/               unit tests
 
 ## Privacy
 
-- Messages and receipt photos pass through Telegram and are sent to the **Gemini API (Google)** for analysis. On the free tier, Google may use the content to improve its products; see the [Gemini API terms](https://ai.google.dev/gemini-api/terms). Do not send photos containing sensitive data.
+- Text messages, voice messages and receipt photos pass through Telegram and are sent to the **Gemini API (Google)** for analysis. On the free tier, Google may use the content to improve its products; see the [Gemini API terms](https://ai.google.dev/gemini-api/terms). Do not send photos or voice messages containing sensitive data.
+- The bot does not store the audio of voice messages, only the extracted expense.
 - Extracted expenses are stored in your database: locally with SQLite, or with the provider set in `DATABASE_URL`.
 - The `.env` file contains secrets. It is excluded from Git and from the Docker image; do not share it.
 
@@ -192,4 +194,5 @@ tests/               unit tests
 | `Lipsește variabila …` (missing variable) | Fill in the variable in `.env`, then restart the bot. |
 | Gemini error | Check `GEMINI_API_KEY`, your account limits in AI Studio and the name in `GEMINI_MODEL`. |
 | Receipt read incorrectly | Delete the entry and send a clearer photo with the total visible, or type the amount as text. |
+| Amount misheard in a voice message | Delete the entry and send the voice message again, or type the expense as text. |
 | Cannot connect to PostgreSQL | Check the URL-encoded password, the host and, on Supabase, that you are using Session pooler. |

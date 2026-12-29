@@ -25,7 +25,10 @@ async def start_health_server(port: int, is_healthy: Callable[[], bool]) -> asyn
                     ("200 OK", b"ok") if is_healthy() else ("503 Service Unavailable", b"down")
                 )
                 agent = re.search(rb"(?im)^user-agent:[ \t]*([^\r\n]*)", request)
-                logger.info(
+                # Render verifică singur la 5 secunde; la INFO ar îneca restul logului.
+                from_render = agent and agent[1].startswith(b"Render/")
+                logger.log(
+                    logging.DEBUG if from_render else logging.INFO,
                     "Ping %r de la %r: %s",
                     request.split(b" ", 1)[0][:10].decode("latin-1"),
                     agent[1][:100].decode("latin-1") if agent else "necunoscut",

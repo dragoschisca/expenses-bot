@@ -8,7 +8,7 @@ import pytest
 from google.genai import errors
 
 import gemini_service
-from gemini_service import GeminiError, GeminiService, NotAnExpenseError
+from gemini_service import GeminiError, GeminiService, NotAnExpenseError, VoiceExpense
 from models import Category, Currency
 
 TODAY = date(2026, 3, 14)  # sâmbătă
@@ -155,6 +155,98 @@ async def test_api_failures_do_not_leak(service, client, caplog, error):
     assert not isinstance(exc.value, NotAnExpenseError)
     assert exc.value.__suppress_context__
     assert API_KEY not in str(exc.value) + caplog.text
+
+
+async def test_parse_voice(service, client):
+    set_reply(client, reply(transcript=" cafea patruzeci și cinci de lei "))
+    result = await service.parse_voice(b"OggS", "audio/ogg", TODAY)
+    assert isinstance(result, VoiceExpense)
+    assert result.transcript == "cafea patruzeci și cinci de lei"
+    assert (result.data.total_amount, result.data.currency) == (45, Currency.MDL)
+
+    call = sent(client)
+    audio = call["contents"][0].parts[0].inline_data
+    assert (audio.data, audio.mime_type) == (b"OggS", "audio/ogg")
+    config = call["config"]
+    base_prompt = gemini_service._build_prompt(TODAY, Currency.MDL)
+    assert config.system_instruction == base_prompt + gemini_service._VOICE_PROMPT
+    schema = config.response_json_schema
+    assert schema["properties"]["transcript"] == {"type": "string"}
+    assert set(schema["required"]) == set(schema["properties"])
+
+
+async def test_voice_does_not_change_text_and_image_requests(service, client):
+    set_reply(client, reply(transcript="cafea"))
+    await service.parse_voice(b"OggS", "audio/ogg", TODAY)
+    set_reply(client, reply())
+    for request in (
+        service.parse_text("cafea 45", TODAY),
+        service.parse_image(b"jpeg", "image/jpeg", TODAY),
+    ):
+        await request
+        config = sent(client)["config"]
+        assert config.response_json_schema == gemini_service._response_schema()
+        assert "transcript" not in config.response_json_schema["properties"]
+        assert config.system_instruction == gemini_service._build_prompt(TODAY, Currency.MDL)
+
+
+@pytest.mark.parametrize(
+    ("transcript", "expected"), [("am luat o cafea", "am luat o cafea"), (" ", None), (7, None)]
+)
+async def test_voice_zero_total_carries_transcript(service, client, caplog, transcript, expected):
+    set_reply(client, reply(total_amount=0, transcript=transcript))
+    with pytest.raises(NotAnExpenseError) as exc:
+        await service.parse_voice(b"OggS", "audio/ogg", TODAY)
+    assert exc.value.transcript == expected
+    assert "am luat" not in str(exc.value) + caplog.text
+
+
+@pytest.mark.parametrize("extra", [{}, {"transcript": None}, {"transcript": ["cafea"]}])
+async def test_voice_without_valid_transcript_keeps_expense(service, client, extra):
+    set_reply(client, reply(**extra))
+    result = await service.parse_voice(b"OggS", "audio/ogg", TODAY)
+    assert (result.data.total_amount, result.transcript) == (45, "")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        None,
+        '{"transcript": "SENSITIVE',
+        "[]",
+        reply(transcript="SENSITIVE", currency="XYZ"),
+        reply(transcript="SENSITIVE", total_amount=None),
+    ],
+)
+async def test_voice_bad_output_is_gemini_error(service, client, caplog, raw):
+    set_reply(client, raw)
+    with pytest.raises(GeminiError) as exc:
+        await service.parse_voice(b"OggS", "audio/ogg", TODAY)
+    assert not isinstance(exc.value, NotAnExpenseError)
+    assert "SENSITIVE" not in str(exc.value) + caplog.text
+
+
+async def test_voice_api_error(service, client, caplog):
+    client.aio.models.generate_content.side_effect = errors.ServerError(
+        503, {"error": {"message": API_KEY, "status": "UNAVAILABLE"}}
+    )
+    with pytest.raises(GeminiError) as exc:
+        await service.parse_voice(b"OggS", "audio/ogg", TODAY)
+    assert not isinstance(exc.value, NotAnExpenseError)
+    assert API_KEY not in str(exc.value) + caplog.text
+
+
+async def test_empty_voice_skips_api(service, client):
+    with pytest.raises(NotAnExpenseError) as exc:
+        await service.parse_voice(b"", "audio/ogg", TODAY)
+    assert exc.value.transcript is None
+    client.aio.models.generate_content.assert_not_awaited()
+
+
+async def test_voice_future_date_becomes_today(service, client):
+    set_reply(client, reply(date="2026-12-03", transcript="cafea 45"))
+    result = await service.parse_voice(b"OggS", "audio/ogg", TODAY)
+    assert result.data.date == TODAY
 
 
 async def test_client_options_and_close(service, client):

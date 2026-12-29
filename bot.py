@@ -35,7 +35,7 @@ import reports
 from charts import format_amount
 from config import ConfigError, Settings, load_settings
 from db import Database
-from gemini_service import GeminiError, GeminiService, NotAnExpenseError
+from gemini_service import GeminiError, GeminiService, NotAnExpenseError, VoiceExpense
 from health import start_health_server
 from models import CATEGORY_EMOJI, CATEGORY_LABELS, Category, Expense, ExpenseData
 from scheduler import schedule_reports
@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 Context = ContextTypes.DEFAULT_TYPE
 
 MAX_FILE_SIZE = int(FileSizeLimit.FILESIZE_DOWNLOAD)  # 20 MB, limita Bot API
+MAX_VOICE_SECONDS = 60
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
 
 COMMANDS = [
@@ -57,7 +58,8 @@ COMMANDS = [
 ]
 
 HELP = (
-    "👋 Trimite-mi o <b>poză cu bonul</b> sau un text scurt, de exemplu:\n"
+    "👋 Trimite-mi o <b>poză cu bonul</b>, un <b>mesaj vocal</b> (cel mult "
+    f"{MAX_VOICE_SECONDS} de secunde) sau un text scurt, de exemplu:\n"
     "• cafea 45 lei\n• glovo sushi 320 mdl\n• abonament sală 600\n\n"
     + "\n".join(f"/{c.command} – {c.description}" for c in COMMANDS)
 )
@@ -65,12 +67,23 @@ NOT_AN_EXPENSE = (
     "🤔 Nu am găsit o cheltuială aici. Scrie ce ai cumpărat și suma "
     "(ex: „cafea 45 lei”) sau trimite o poză mai clară, cu totalul vizibil."
 )
+NOT_AN_EXPENSE_HEARD = (
+    "🤔 Am auzit: „{}”, dar nu am găsit o cheltuială cu sumă. "
+    "Repetă mesajul și spune ce ai cumpărat și suma."
+)
 GEMINI_FAILED = (
     "⚠️ Nu am putut analiza mesajul acum, deci nu am salvat nimic. "
     "Încearcă din nou în câteva momente."
 )
-UNSUPPORTED = "Pot citi doar text și imagini (JPG, PNG, WEBP, HEIC). Vezi /help."
+UNSUPPORTED = (
+    "Pot procesa doar text, mesaje vocale și imagini (JPG, PNG, WEBP, HEIC). Vezi /help."
+)
 TOO_LARGE = "Imaginea depășește 20 MB. Trimite-o ca poză sau micșoreaz-o."
+VOICE_TOO_LONG = (
+    f"Mesajul vocal depășește {MAX_VOICE_SECONDS} de secunde. Trimite unul mai scurt, "
+    "cu o singură cheltuială."
+)
+VOICE_TOO_LARGE = "Mesajul vocal depășește 20 MB. Trimite unul mai scurt."
 MISSING = "Cheltuiala nu mai există."
 UNEXPECTED = "⚠️ A apărut o eroare. Verifică /istoric înainte să încerci din nou."
 
@@ -90,6 +103,10 @@ def _expense_text(expense: Expense, title: str = "✅ Salvat") -> str:
         lines.append(f"Descriere: {reports.safe(expense.description, 300)}")
     lines.append(f"Data: {reports.format_date(expense.date)}")
     return "\n".join(lines)
+
+
+def _transcript(text: str | None) -> str:
+    return reports.safe(text or "", 300)
 
 
 def _history_line(expense: Expense) -> str:
@@ -175,21 +192,33 @@ def build_application(settings: Settings, db: Database, gemini: GeminiService) -
         text = await asyncio.to_thread(reports.categories_text, db, user_id, day)
         await update.message.reply_html(text or "Nicio cheltuială luna aceasta.")
 
-    async def record(message: Message, parse: Callable[[], Awaitable[ExpenseData]]) -> None:
+    async def record(
+        message: Message, parse: Callable[[], Awaitable[ExpenseData | VoiceExpense]]
+    ) -> None:
         with suppress(TelegramError):
             await message.reply_chat_action(ChatAction.TYPING)
         try:
-            data = await parse()
-        except NotAnExpenseError:
-            await message.reply_text(NOT_AN_EXPENSE)
+            parsed = await parse()
+        except NotAnExpenseError as exc:
+            heard = _transcript(exc.transcript)
+            await message.reply_html(
+                NOT_AN_EXPENSE_HEARD.format(heard) if heard else NOT_AN_EXPENSE
+            )
             return
         except GeminiError:
             logger.exception("Gemini nu a putut procesa mesajul")
             await message.reply_text(GEMINI_FAILED)
             return
+        if isinstance(parsed, VoiceExpense):
+            data, heard = parsed.data, _transcript(parsed.transcript)
+        else:
+            data, heard = parsed, ""
         expense = await asyncio.to_thread(db.add_expense, user_id, data)
+        text = _expense_text(expense)
+        if heard:
+            text += f"\nAm auzit: „{heard}”"
         await message.reply_html(
-            _expense_text(expense),
+            text,
             reply_markup=_main_keyboard(expense.id),
             # Cheltuiala e deja salvată: confirmarea pleacă și dacă originalul a fost șters.
             reply_parameters=ReplyParameters(
@@ -222,6 +251,24 @@ def build_application(settings: Settings, db: Database, gemini: GeminiService) -
             content = bytes(await (await image.get_file()).download_as_bytearray())
             return await gemini.parse_image(
                 content, mime_type, sent_on(message), message.caption
+            )
+
+        await record(message, parse)
+
+    async def on_voice(update: Update, _: Context) -> None:
+        message = update.message
+        voice = message.voice
+        if voice.duration > MAX_VOICE_SECONDS:
+            await message.reply_text(VOICE_TOO_LONG)
+            return
+        if (voice.file_size or 0) > MAX_FILE_SIZE:
+            await message.reply_text(VOICE_TOO_LARGE)
+            return
+
+        async def parse() -> VoiceExpense:
+            content = bytes(await (await voice.get_file()).download_as_bytearray())
+            return await gemini.parse_voice(
+                content, voice.mime_type or "audio/ogg", sent_on(message)
             )
 
         await record(message, parse)
@@ -338,6 +385,7 @@ def build_application(settings: Settings, db: Database, gemini: GeminiService) -
     app.add_handler(CommandHandler("categorii", show_categories))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, on_image))
+    app.add_handler(MessageHandler(filters.VOICE, on_voice))
     app.add_handler(MessageHandler(~filters.StatusUpdate.ALL, on_other))
     app.add_handler(
         CallbackQueryHandler(
