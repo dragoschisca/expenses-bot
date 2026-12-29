@@ -1,0 +1,21 @@
+# Secrete și date personale
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Sistem / editor
+.DS_Store
+.idea/
+.vscode/

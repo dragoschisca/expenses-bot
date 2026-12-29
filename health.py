@@ -1,0 +1,37 @@
+"""Endpoint HTTP minimal pentru Render și UptimeRobot.
+
+Rulează în același event loop cu botul, deci nu răspunde dacă acesta s-a blocat.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from contextlib import suppress
+
+READ_TIMEOUT = 5
+
+
+async def start_health_server(port: int, is_healthy: Callable[[], bool]) -> asyncio.Server:
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            async with asyncio.timeout(READ_TIMEOUT):
+                request = await reader.readuntil(b"\r\n\r\n")
+                status, body = (
+                    ("200 OK", b"ok") if is_healthy() else ("503 Service Unavailable", b"down")
+                )
+                head = (
+                    f"HTTP/1.1 {status}\r\nContent-Type: text/plain\r\n"
+                    f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+                )
+                # UptimeRobot poate folosi HEAD, care nu are voie să primească body.
+                writer.write(head.encode() + (b"" if request.startswith(b"HEAD ") else body))
+                await writer.drain()
+        except (TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, OSError):
+            pass  # client lent, întrerupt sau care nu vorbește HTTP
+        finally:
+            writer.close()
+            with suppress(OSError):
+                await writer.wait_closed()
+
+    return await asyncio.start_server(handle, "0.0.0.0", port)

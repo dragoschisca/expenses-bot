@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: bot-cheltuieli
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      # Secretele se completează în Render, nu aici.
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_ALLOWED_USER_ID
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: TIMEZONE
+        value: Europe/Chisinau
+      - key: DEFAULT_CURRENCY
+        value: MDL
